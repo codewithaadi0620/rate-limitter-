@@ -1,11 +1,19 @@
 {
-  "name": "rategaurd",
-  "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "name": "rateguard",
+  "version": "2.0.0",
+  "description": "Production-ready distributed API rate limiter using Express, Redis Lua scripts, and optional PostgreSQL policies",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
     "start": "node src/server.js",
-    "dev": "nodemon src/server.js"
+    "dev": "nodemon src/server.js",
+    "migrate": "node src/config/migrate.js",
+    "loadtest": "node scripts/loadtest.js",
+    "check": "node --check src/server.js && node --check src/app.js && node --check src/config/env.js && node --check src/config/redis.js && node --check src/config/database.js && node --check src/config/migrate.js && node --check src/algorithms/index.js && node --check src/algorithms/fixedWindow.js && node --check src/algorithms/slidingWindow.js && node --check src/algorithms/tokenBucket.js && node --check src/repositories/policyStore.js && node --check src/middleware/rateLimiter.js && node --check src/middleware/apiKeyAuth.js && node --check src/middleware/adminAuth.js && node --check src/middleware/requestContext.js && node --check src/middleware/security.js && node --check src/middleware/errorHandler.js && node --check src/routes/healthRoutes.js && node --check src/routes/testRoutes.js && node --check src/routes/adminRoutes.js && node --check src/utils/apiKey.js && node --check src/utils/logger.js && node --check src/utils/metrics.js && node --check public/app.js && node --check scripts/loadtest.js",
+    "test": "node --test tests/config.test.js tests/algorithms.test.js tests/apiKey.test.js tests/app.test.js tests/fullstack.test.js",
+    "test:live": "node --test tests/redis.live.test.js"
   },
   "keywords": [],
   "author": "",
@@ -13,6 +21,7 @@
   "dependencies": {
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
+    "pg": "^8.23.1",
     "redis": "^6.4.0"
   },
   "devDependencies": {

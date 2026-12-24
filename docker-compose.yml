@@ -6,12 +6,92 @@ services:
       - "6379:6379"
     volumes:
       - redis_data:/data
-    command: redis-server --appendonly yes
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --maxmemory
+      - 256mb
+      - --maxmemory-policy
+      - volatile-ttl
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: rateguard-api
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      REDIS_URL: redis://redis:6379
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      RATE_LIMIT_DEFAULT_ALGORITHM: ${RATE_LIMIT_DEFAULT_ALGORITHM:-sliding-window}
+      RATE_LIMIT_DEFAULT_LIMIT: ${RATE_LIMIT_DEFAULT_LIMIT:-5}
+      RATE_LIMIT_DEFAULT_WINDOW_SECONDS: ${RATE_LIMIT_DEFAULT_WINDOW_SECONDS:-60}
+      RATE_LIMIT_FAIL_MODE: ${RATE_LIMIT_FAIL_MODE:-closed}
+      RATE_LIMIT_KEY_PREFIX: ${RATE_LIMIT_KEY_PREFIX:-ratelimit}
+      REQUIRE_API_KEY: ${REQUIRE_API_KEY:-false}
+      DATABASE_URL: ${DATABASE_URL:-}
+      AUTO_MIGRATE: ${AUTO_MIGRATE:-true}
+      ADMIN_API_KEY: ${ADMIN_API_KEY:-}
+      API_KEY_PEPPER: ${API_KEY_PEPPER:-}
+      METRICS_AUTH_TOKEN: ${METRICS_AUTH_TOKEN:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+    depends_on:
+      redis:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: rateguard-postgres
+    profiles: ["postgres"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-rateguard}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rateguard_dev_change_me}
+      POSTGRES_DB: ${POSTGRES_DB:-rateguard}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./migrations/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
+      - ./migrations/002_route_rules_and_audit.sql:/docker-entrypoint-initdb.d/002_route_rules_and_audit.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-rateguard} -d ${POSTGRES_DB:-rateguard}"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    container_name: rateguard-prometheus
+    profiles: ["monitoring"]
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+    depends_on:
+      - api
     restart: unless-stopped
 
 volumes:
   redis_data:
-
-
-  def nunbers():
-   for i in range(0,11):
+  postgres_data:

@@ -1,0 +1,32 @@
+groups:
+  - name: rateguard_alerts
+    rules:
+      - alert: RateGuardRedisDown
+        expr: rateguard_redis_up == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "RateGuard cannot reach Redis"
+          description: "Redis readiness gauge has been 0 for over 30 seconds."
+
+      - alert: RateGuardHighRedisErrorRate
+        expr: rate(rateguard_redis_errors_total[5m]) > 0.5
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Elevated Redis errors in RateGuard"
+          description: "Redis error rate exceeds 0.5 errors/sec over the last 5 minutes."
+
+      - alert: RateGuardHighBlockRate
+        expr: |
+          sum(rate(rateguard_decisions_total{outcome="blocked"}[5m]))
+          /
+          clamp_min(sum(rate(rateguard_decisions_total[5m])), 0.001) > 0.5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Over 50% of RateGuard requests are being blocked (429)"
+          description: "Check for abusive traffic, misconfigured client limits, or policy regressions."

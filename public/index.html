@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RateGuard — Distributed Rate Limiter Console</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">RG</div>
+        <div>
+          <div class="brand-name">RateGuard</div>
+          <div class="brand-sub" id="appVersion">Control Plane</div>
+        </div>
+      </div>
+
+      <nav class="nav" aria-label="Primary">
+        <button class="nav-item active" data-tab="overview">Overview</button>
+        <button class="nav-item" data-tab="simulator">Live Simulator</button>
+        <button class="nav-item" data-tab="policies">Policies</button>
+        <button class="nav-item" data-tab="keys">API Keys</button>
+        <button class="nav-item" data-tab="rules">Route Rules</button>
+        <button class="nav-item" data-tab="audit">Audit Log</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="status-row">
+          <span class="dot" id="apiDot"></span>
+          <span id="apiStatusText">API checking…</span>
+        </div>
+        <div class="status-row">
+          <span class="dot" id="redisDot"></span>
+          <span id="redisStatusText">Redis checking…</span>
+        </div>
+        <div class="auth-box">
+          <button class="btn btn-secondary btn-sm w-full" id="authActionBtn">Connect Admin Key</button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <h1 id="pageTitle">Overview</h1>
+          <p class="subtitle" id="pageSubtitle">Real-time health, decisions, and live endpoint probe</p>
+        </div>
+        <div class="topbar-actions">
+          <label class="toggle">
+            <input type="checkbox" id="autoRefreshToggle" checked>
+            <span>Auto-refresh (3s)</span>
+          </label>
+          <button class="btn btn-secondary btn-sm" id="refreshBtn">Refresh</button>
+        </div>
+      </header>
+
+      <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+      <!-- Admin Key Banner / Login Modal -->
+      <div id="authModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
+        <div class="modal-card">
+          <h2 id="authModalTitle">Connect Admin API Key</h2>
+          <p class="muted">Enter your server's <code>ADMIN_API_KEY</code> to unlock policy, key, rule, simulator, and audit controls. Stored in <code>sessionStorage</code> only.</p>
+          <form id="authForm">
+            <label class="field">
+              <span>Admin API Key</span>
+              <input type="password" id="adminKeyInput" placeholder="Enter ADMIN_API_KEY" autocomplete="off" required>
+            </label>
+            <div class="modal-actions">
+              <button type="button" class="btn btn-secondary" id="authCancelBtn">Cancel</button>
+              <button type="submit" class="btn btn-primary">Connect</button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <!-- One-Time Raw API Key Reveal Modal -->
+      <div id="keyRevealModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="keyRevealTitle">
+        <div class="modal-card">
+          <h2 id="keyRevealTitle">API Key Created</h2>
+          <p class="warn-text">Copy this secret now. Only its cryptographic hash is stored — it will never be shown again.</p>
+          <div class="code-box">
+            <code id="revealedRawKey"></code>
+            <button type="button" class="btn btn-primary btn-sm" id="copyKeyBtn">Copy</button>
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-secondary" id="closeRevealBtn">Done</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- OVERVIEW TAB -->
+      <section class="tab-panel active" id="tab-overview">
+        <div class="kpi-grid">
+          <div class="card kpi">
+            <div class="kpi-label">Total Decisions</div>
+            <div class="kpi-value" id="kpiTotal">—</div>
+            <div class="kpi-foot" id="kpiHttpFoot">HTTP total: —</div>
+          </div>
+          <div class="card kpi">
+            <div class="kpi-label">Allowed (200)</div>
+            <div class="kpi-value text-green" id="kpiAllowed">—</div>
+            <div class="kpi-foot" id="kpiAllowRate">Allow rate: —</div>
+          </div>
+          <div class="card kpi">
+            <div class="kpi-label">Blocked (429)</div>
+            <div class="kpi-value text-red" id="kpiBlocked">—</div>
+            <div class="kpi-foot" id="kpiFailFoot">Fail closed: — / open: —</div>
+          </div>
+          <div class="card kpi">
+            <div class="kpi-label">Active Keys / Policies</div>
+            <div class="kpi-value" id="kpiAssets">—</div>
+            <div class="kpi-foot" id="kpiBackend">Store: —</div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head">
+              <h2>Public Endpoint Probe</h2>
+              <span class="badge">GET /api/limited</span>
+            </div>
+            <p class="muted">Test the live rate limiter right now (no admin key needed). Watch <code>RateLimit-*</code> and <code>Retry-After</code> headers update.</p>
+            <div class="btn-row">
+              <button class="btn btn-primary" id="probeOneBtn">Send 1 Request</button>
+              <button class="btn btn-secondary" id="probeBurstBtn">Send Burst (6×)</button>
+              <button class="btn btn-secondary btn-sm" id="clearProbeBtn">Clear</button>
+            </div>
+            <div id="probeResults" class="probe-list"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2>Decision Breakdown by Algorithm</h2>
+              <span class="badge" id="uptimeBadge">Uptime: —</span>
+            </div>
+            <div id="algoBreakdown" class="bars-wrap">
+              <div class="empty-state">Connect an Admin API Key to view live analytics.</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>Recent Rate-Limit Decisions</h2>
+            <span class="muted small">Last 25 events (no raw IPs or keys logged)</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Outcome</th>
+                  <th>Algorithm</th>
+                  <th>Policy</th>
+                  <th>Route</th>
+                  <th>Request ID</th>
+                </tr>
+              </thead>
+              <tbody id="recentEventsBody">
+                <tr><td colspan="6" class="empty-cell">Connect an Admin API Key to stream recent decisions.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- SIMULATOR TAB -->
+      <section class="tab-panel" id="tab-simulator">
+        <div class="card">
+          <div class="card-head">
+            <h2>Interactive Redis Lua Playground</h2>
+            <span class="badge">Real Atomic Execution</span>
+          </div>
+          <form id="simForm" class="form-grid">
+            <label class="field">
+              <span>Algorithm</span>
+              <select id="simAlgo">
+                <option value="fixed-window">fixed-window</option>
+                <option value="sliding-window" selected>sliding-window</option>
+                <option value="token-bucket">token-bucket</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Limit / Capacity</span>
+              <input type="number" id="simLimit" value="5" min="1" max="1000" required>
+            </label>
+            <label class="field">
+              <span>Window (seconds)</span>
+              <input type="number" id="simWindow" value="30" min="1" max="3600" required>
+            </label>
+            <label class="field">
+              <span>Requests (1–25)</span>
+              <input type="number" id="simRequests" value="10" min="1" max="25" required>
+            </label>
+            <label class="field">
+              <span>Mode</span>
+              <select id="simMode">
+                <option value="concurrent">Concurrent Burst</option>
+                <option value="sequential">Sequential</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Identifier</span>
+              <input type="text" id="simIdentifier" placeholder="auto-generated" autocomplete="off">
+            </label>
+            <div class="field-submit">
+              <button type="submit" class="btn btn-primary">Run Simulation</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>Simulation Timeline</h2>
+            <span id="simSummary" class="muted small">No simulation run yet</span>
+          </div>
+          <div id="simResults" class="sim-grid">
+            <div class="empty-state">Run a simulation to inspect exact 200/429 decisions and Redis latency.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- POLICIES TAB -->
+      <section class="tab-panel" id="tab-policies">
+        <div class="card">
+          <h2>Create Policy</h2>
+          <form id="policyForm" class="form-grid">
+            <label class="field">
+              <span>Name</span>
+              <input type="text" id="policyName" placeholder="e.g. starter" required minlength="2" maxlength="80">
+            </label>
+            <label class="field">
+              <span>Algorithm</span>
+              <select id="policyAlgo">
+                <option value="fixed-window">fixed-window</option>
+                <option value="sliding-window" selected>sliding-window</option>
+                <option value="token-bucket">token-bucket</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Limit</span>
+              <input type="number" id="policyLimit" value="60" min="1" required>
+            </label>
+            <label class="field">
+              <span>Window (sec)</span>
+              <input type="number" id="policyWindow" value="60" min="1" required>
+            </label>
+            <label class="field">
+              <span>Fail Mode</span>
+              <select id="policyFailMode">
+                <option value="">Default</option>
+                <option value="closed">closed (503)</option>
+                <option value="open">open (allow)</option>
+              </select>
+            </label>
+            <div class="field-submit">
+              <button type="submit" class="btn btn-primary">Create Policy</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <h2>Active Policies</h2>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Algorithm</th>
+                  <th>Limit</th>
+                  <th>Window</th>
+                  <th>Fail Mode</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="policiesBody">
+                <tr><td colspan="6" class="empty-cell">Connect an Admin API Key to manage policies.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- API KEYS TAB -->
+      <section class="tab-panel" id="tab-keys">
+        <div class="card">
+          <h2>Issue New API Key</h2>
+          <form id="keyForm" class="form-grid">
+            <label class="field">
+              <span>Client Name</span>
+              <input type="text" id="keyName" placeholder="e.g. mobile-app" required minlength="2" maxlength="100">
+            </label>
+            <label class="field">
+              <span>Owner Email (optional)</span>
+              <input type="email" id="keyEmail" placeholder="team@company.com">
+            </label>
+            <label class="field">
+              <span>Policy</span>
+              <select id="keyPolicyId" required></select>
+            </label>
+            <div class="field-submit">
+              <button type="submit" class="btn btn-primary">Generate Key</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <h2>Issued API Keys</h2>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Prefix</th>
+                  <th>Name</th>
+                  <th>Owner</th>
+                  <th>Policy</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="keysBody">
+                <tr><td colspan="6" class="empty-cell">Connect an Admin API Key to manage API keys.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ROUTE RULES TAB -->
+      <section class="tab-panel" id="tab-rules">
+        <div class="card">
+          <h2>Add Per-Route Rule</h2>
+          <p class="muted small">Precedence order: <strong>API key policy</strong> &gt; <strong>Matching route rule</strong> (lowest priority number first) &gt; <strong>Default config</strong>.</p>
+          <form id="ruleForm" class="form-grid">
+            <label class="field">
+              <span>Method</span>
+              <select id="ruleMethod">
+                <option value="*">* (Any)</option>
+                <option value="GET">GET</option>
+                <option value="POST">POST</option>
+                <option value="PUT">PUT</option>
+                <option value="PATCH">PATCH</option>
+                <option value="DELETE">DELETE</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Path Pattern</span>
+              <input type="text" id="rulePath" placeholder="/api/v1/resource or /api/v1/*" required>
+            </label>
+            <label class="field">
+              <span>Policy</span>
+              <select id="rulePolicyId" required></select>
+            </label>
+            <label class="field">
+              <span>Priority</span>
+              <input type="number" id="rulePriority" value="100" min="0" max="10000" required>
+            </label>
+            <div class="field-submit">
+              <button type="submit" class="btn btn-primary">Add Rule</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <h2>Active Route Rules</h2>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Priority</th>
+                  <th>Method</th>
+                  <th>Path Pattern</th>
+                  <th>Policy</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="rulesBody">
+                <tr><td colspan="5" class="empty-cell">Connect an Admin API Key to manage route rules.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- AUDIT LOG TAB -->
+      <section class="tab-panel" id="tab-audit">
+        <div class="card">
+          <h2>Admin Audit Log</h2>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Actor</th>
+                  <th>Action</th>
+                  <th>Target</th>
+                  <th>Details</th>
+                  <th>Request ID</th>
+                </tr>
+              </thead>
+              <tbody id="auditBody">
+                <tr><td colspan="6" class="empty-cell">Connect an Admin API Key to view audit history.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
